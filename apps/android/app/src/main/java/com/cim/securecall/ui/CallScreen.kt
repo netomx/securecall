@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -156,120 +158,127 @@ private fun BoxScope.CallContent(
     } else if (localFull) {
         SmallAction(Icons.Default.Cameraswitch, stringResource(R.string.call_switch_camera), onSwitchCamera, Modifier.align(Alignment.TopEnd))
     }
-    // On video the header moves to the side, out of the way of the picture and of our own camera.
-    Column(
-        Modifier.fillMaxWidth().padding(top = 32.dp, end = if (localSmall) 112.dp else 0.dp),
-        horizontalAlignment = if (onVideo || localSmall) Alignment.Start else Alignment.CenterHorizontally,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Lock, null, tint = Color(0xFF5EEAD4), modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                stringResource(if (call.verified) R.string.call_encrypted_verified else R.string.call_encrypted),
-                color = Color(0xFF5EEAD4),
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        if (!onVideo) {
-            Spacer(Modifier.height(40.dp))
-            Box(
-                Modifier.size(120.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(peerName.take(2).uppercase(), color = Color.White, fontSize = 44.sp, fontWeight = FontWeight.Medium)
+    // The header gets what the buttons leave and scrolls on a short screen, so it never ends up under them.
+    Column(Modifier.fillMaxSize()) {
+        // On video the header moves to the side, out of the way of the picture and of our own camera.
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(top = 32.dp, end = if (onVideo && localSmall) 112.dp else 0.dp),
+            horizontalAlignment = if (onVideo) Alignment.Start else Alignment.CenterHorizontally,
+        ) {
+            // With only our own camera on there is no picture behind: the lock line steps aside for our camera and
+            // the rest stays centered, with a smaller circle that fits beside it.
+            val besideCamera = localSmall && !onVideo
+            Row(if (besideCamera) Modifier.align(Alignment.Start) else Modifier, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Lock, null, tint = Color(0xFF5EEAD4), modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    stringResource(if (call.verified) R.string.call_encrypted_verified else R.string.call_encrypted),
+                    color = Color(0xFF5EEAD4),
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
-            Spacer(Modifier.height(20.dp))
-        } else {
-            Spacer(Modifier.height(16.dp))
-        }
-        // Over a picture the text needs a shadow to stay readable.
-        val shadow = TextStyle(shadow = if (onVideo) Shadow(Color.Black.copy(alpha = 0.7f), blurRadius = 8f) else null)
-        Text(
-            peerName, color = Color.White, textAlign = TextAlign.Center,
-            style = (if (onVideo) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium).merge(shadow),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            statusText(call),
-            color = if (call.reconnecting || call.onHold || call.peerOnHold) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.75f),
-            style = MaterialTheme.typography.titleMedium.merge(shadow),
-        )
-        if (call.phase == CallPhase.Active && call.onHold) {
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onResume) { Text(stringResource(R.string.call_resume), color = Color.White) }
-        }
-        if (call.phase == CallPhase.Active && !call.reconnecting && !call.onHold && !call.peerOnHold && call.rttMs != null) {
-            Spacer(Modifier.height(12.dp))
-            QualityChip(call.rttMs)
-        }
-        if (live && call.peerProto != null && !call.peerVideo) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                stringResource(R.string.call_no_video_old_app, peerName),
-                color = Color.White.copy(alpha = 0.85f),
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.25f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-        }
-        if (call.code != null && call.phase != CallPhase.Ended && !onVideo) {
-            Spacer(Modifier.height(24.dp))
-            Text(
-                stringResource(R.string.call_code, call.code),
-                color = Color.White.copy(alpha = 0.6f),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-    }
-
-    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 24.dp)) {
-        if (call.phase == CallPhase.Incoming) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                RoundAction(Icons.Default.CallEnd, stringResource(R.string.call_decline), Red, onReject)
-                if (call.video) {
-                    RoundAction(Icons.Default.Call, stringResource(R.string.call_answer_voice), Green, onAccept)
-                    RoundAction(Icons.Default.Videocam, stringResource(R.string.call_answer_video), Green, onAcceptVideo)
-                } else {
-                    RoundAction(Icons.Default.Call, stringResource(R.string.call_answer), Green, onAccept)
+            if (!onVideo) {
+                Spacer(Modifier.height(40.dp))
+                Box(
+                    Modifier.size(if (besideCamera) 80.dp else 120.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(peerName.take(2).uppercase(), color = Color.White, fontSize = if (besideCamera) 30.sp else 44.sp, fontWeight = FontWeight.Medium)
                 }
+                Spacer(Modifier.height(20.dp))
+            } else {
+                Spacer(Modifier.height(16.dp))
             }
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                ToggleAction(
-                    icon = if (call.muted) Icons.Default.MicOff else Icons.Default.Mic,
-                    label = stringResource(R.string.call_mute),
-                    selected = call.muted,
-                    enabled = live,
-                    onClick = onMute,
-                )
-                ToggleAction(
-                    icon = if (call.cameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                    label = stringResource(R.string.call_camera),
-                    selected = call.cameraOn,
-                    enabled = live && call.peerVideo && !call.onHold,
-                    onClick = onCamera,
-                )
-                ToggleAction(
-                    icon = Icons.AutoMirrored.Filled.VolumeUp,
-                    label = stringResource(R.string.call_speaker),
-                    selected = call.route == AudioRoute.Speaker,
-                    enabled = live,
-                    onClick = onSpeaker,
-                )
-                ToggleAction(
-                    icon = if (call.route == AudioRoute.Bluetooth) Icons.Default.BluetoothAudio else Icons.Default.Bluetooth,
-                    label = stringResource(R.string.call_bluetooth),
-                    selected = call.route == AudioRoute.Bluetooth,
-                    enabled = live && call.bluetoothAvailable,
-                    onClick = onBluetooth,
+            // Over a picture the text needs a shadow to stay readable.
+            val shadow = TextStyle(shadow = if (onVideo) Shadow(Color.Black.copy(alpha = 0.7f), blurRadius = 8f) else null)
+            Text(
+                peerName, color = Color.White, textAlign = TextAlign.Center,
+                style = (if (onVideo) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium).merge(shadow),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                statusText(call),
+                color = if (call.reconnecting || call.onHold || call.peerOnHold) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.titleMedium.merge(shadow),
+            )
+            if (call.phase == CallPhase.Active && call.onHold) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = onResume) { Text(stringResource(R.string.call_resume), color = Color.White) }
+            }
+            if (call.phase == CallPhase.Active && !call.reconnecting && !call.onHold && !call.peerOnHold && call.rttMs != null) {
+                Spacer(Modifier.height(12.dp))
+                QualityChip(call.rttMs)
+            }
+            if (live && call.peerProto != null && !call.peerVideo) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    stringResource(R.string.call_no_video_old_app, peerName),
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.25f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
-            Spacer(Modifier.height(40.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                RoundAction(Icons.Default.CallEnd, stringResource(R.string.call_hangup), Red, onHangUp, enabled = call.phase != CallPhase.Ended)
+            if (call.code != null && call.phase != CallPhase.Ended && !onVideo) {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    stringResource(R.string.call_code, call.code),
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 24.dp)) {
+            if (call.phase == CallPhase.Incoming) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    RoundAction(Icons.Default.CallEnd, stringResource(R.string.call_decline), Red, onReject)
+                    if (call.video) {
+                        RoundAction(Icons.Default.Call, stringResource(R.string.call_answer_voice), Green, onAccept)
+                        RoundAction(Icons.Default.Videocam, stringResource(R.string.call_answer_video), Green, onAcceptVideo)
+                    } else {
+                        RoundAction(Icons.Default.Call, stringResource(R.string.call_answer), Green, onAccept)
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    ToggleAction(
+                        icon = if (call.muted) Icons.Default.MicOff else Icons.Default.Mic,
+                        label = stringResource(R.string.call_mute),
+                        selected = call.muted,
+                        enabled = live,
+                        onClick = onMute,
+                    )
+                    ToggleAction(
+                        icon = if (call.cameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        label = stringResource(R.string.call_camera),
+                        selected = call.cameraOn,
+                        enabled = live && call.peerVideo && !call.onHold,
+                        onClick = onCamera,
+                    )
+                    ToggleAction(
+                        icon = Icons.AutoMirrored.Filled.VolumeUp,
+                        label = stringResource(R.string.call_speaker),
+                        selected = call.route == AudioRoute.Speaker,
+                        enabled = live,
+                        onClick = onSpeaker,
+                    )
+                    ToggleAction(
+                        icon = if (call.route == AudioRoute.Bluetooth) Icons.Default.BluetoothAudio else Icons.Default.Bluetooth,
+                        label = stringResource(R.string.call_bluetooth),
+                        selected = call.route == AudioRoute.Bluetooth,
+                        enabled = live && call.bluetoothAvailable,
+                        onClick = onBluetooth,
+                    )
+                }
+                Spacer(Modifier.height(40.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    RoundAction(Icons.Default.CallEnd, stringResource(R.string.call_hangup), Red, onHangUp, enabled = call.phase != CallPhase.Ended)
+                }
             }
         }
     }
