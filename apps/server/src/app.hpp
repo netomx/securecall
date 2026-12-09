@@ -10,6 +10,7 @@
 #include <boost/asio.hpp>
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -93,6 +94,11 @@ private:
         std::unique_ptr<boost::asio::steady_timer> ring_timer;
         int64_t away = 0;     // in an answered call: who lost their connection and has a moment to come back
         std::unique_ptr<boost::asio::steady_timer> grace_timer;
+        // Diagnostics for calls that never connect. Counts and times only: [0] the caller, [1] the callee.
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point answered{};
+        int ice_sent[2] = {0, 0};  // call_ice messages each side sent
+        int ice_lost[2] = {0, 0};  // of those, not delivered: the other side had no connection at that moment
     };
     // The call `user_id` is in, checked to belong to it; throws not_found otherwise.
     std::shared_ptr<Call> call_for(const Request& r);
@@ -121,7 +127,8 @@ private:
     void start_session(const Request& r, const User& user, Json extra = Json::object());
     void bind(const std::shared_ptr<Session>& s, int64_t user_id);
     void unbind(Session& s);
-    void notify(int64_t user_id, const Json& event);
+    // False if the user has no connection right now: the event is not kept for later.
+    bool notify(int64_t user_id, const Json& event);
     void set_in_call(int64_t user_id, bool in_call);
     void notify_friends(int64_t user_id, const Json& event);
     User current_user(const Request& r);

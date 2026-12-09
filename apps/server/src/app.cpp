@@ -242,10 +242,13 @@ void App::unbind(Session& s) {
     s.user_id.reset();
 }
 
-void App::notify(int64_t user_id, const Json& ev) {
+bool App::notify(int64_t user_id, const Json& ev) {
     auto it = online_.find(user_id);
-    if (it == online_.end()) return;
-    if (auto s = it->second.lock()) s->send(dump(ev));
+    if (it == online_.end()) return false;
+    auto s = it->second.lock();
+    if (!s) return false;
+    s->send(dump(ev));
+    return true;
 }
 
 void App::set_in_call(int64_t user_id, bool in_call) {
@@ -634,8 +637,14 @@ void App::end_call(const std::string& call_id, const char* reason, int64_t skip)
     if (it == calls_.end()) return;
     auto call = it->second;
     calls_.erase(it);
-    spdlog::info("call ended: {} ({}, by {})", reason, call->active ? "answered" : "ringing",
-                 skip == call->caller ? "caller" : skip == call->callee ? "callee" : "server");
+    auto since = [](std::chrono::steady_clock::time_point t) {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+    };
+    spdlog::info("call {} ended: {} ({}, by {}) after {:.1f} s; signaling: caller sent {} ({} lost), callee sent {} ({} lost)",
+                 call->id.substr(0, 4), reason, call->active ? "answered" : "ringing",
+                 skip == call->caller ? "caller" : skip == call->callee ? "callee" : "server",
+                 since(call->active ? call->answered : call->started),
+                 call->ice_sent[0], call->ice_lost[0], call->ice_sent[1], call->ice_lost[1]);
     if (call->ring_timer) call->ring_timer->cancel();
     if (call->grace_timer) call->grace_timer->cancel();
     for (auto uid : {call->caller, call->callee}) {
@@ -663,7 +672,7 @@ void App::drop_calls(int64_t user_id, bool lost) {
                 if (it != calls_.end() && it->second->away) end_call(id, "disconnected", it->second->away);
             });
             notify(peer_of(call, user_id), event("call_reconnecting", {{"call_id", id}}));
-            spdlog::info("call waiting for a participant to reconnect");
+            spdlog::info("call {} waiting for the {} to reconnect", id.substr(0, 4), call.caller == user_id ? "caller" : "callee");
             return;
         }
     }
@@ -680,14 +689,14 @@ void App::deliver_ringing(int64_t user_id) {
         if (call.away != user_id) return;
         call.away = 0;
         call.grace_timer->cancel();
-        spdlog::info("call resumed after reconnecting");
+        spdlog::info("call {} resumed after reconnecting", call.id.substr(0, 4));
         set_in_call(user_id, true);
         for (auto uid : {call.caller, call.callee}) notify(uid, event("call_resumed", {{"call_id", call.id}}));
         return;
     }
     if (c->second->callee != user_id) return;
     const auto& call = *c->second;
-    spdlog::info("call re-delivered to the callee after reconnecting");
+    spdlog::info("call {} re-delivered to the callee after reconnecting", call.id.substr(0, 4));
     notify(user_id, event("call_incoming", {{"call_id", call.id}, {"user_id", call.caller_uuid}, {"msg", call.offer}}));
 }
 
@@ -726,7 +735,7 @@ void App::op_call(Request r) {
 
     notify(other.id, event("call_incoming", {{"call_id", call_id}, {"user_id", me.uuid}, {"msg", msg}}));
     if (push_token) send_push(*push_token);
-    spdlog::info("call started (callee {}, push {})", connected ? "connected" : "offline",
+    spdlog::info("call {} started (callee {}, push {})", call_id.substr(0, 4), connected ? "connected" : "offline",
                  push_token ? push_token->platform : "no");
     reply(r);
 }
@@ -736,6 +745,9 @@ void App::op_call_answer(Request r) {
     const auto& msg = str_param(r.body, "msg", 1, kMaxHandshake);
     if (call->callee != *r.session->user_id || call->active) throw ApiError("bad_request");
     call->active = true;
+    call->answered = std::chrono::steady_clock::now();
+    spdlog::info("call {} answered after {:.1f} s", call->id.substr(0, 4),
+                 std::chrono::duration<double>(call->answered - call->started).count());
     call->ring_timer->cancel();
     set_in_call(call->caller, true);
     set_in_call(call->callee, true);
@@ -746,7 +758,11 @@ void App::op_call_answer(Request r) {
 void App::op_call_ice(Request r) {
     auto call = call_for(r);
     const auto& msg = str_param(r.body, "msg", 1, kMaxIce);
-    notify(peer_of(*call, *r.session->user_id), event("call_ice", {{"call_id", call->id}, {"msg", msg}}));
+    const int side = call->caller == *r.session->user_id ? 0 : 1;
+    ++call->ice_sent[side];
+    if (!notify(peer_of(*call, *r.session->user_id), event("call_ice", {{"call_id", call->id}, {"msg", msg}}))) {
+        ++call->ice_lost[side];
+    }
     reply(r);
 }
 
