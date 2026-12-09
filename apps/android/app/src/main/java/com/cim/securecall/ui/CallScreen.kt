@@ -143,21 +143,6 @@ private fun BoxScope.CallContent(
     onResume: () -> Unit,
 ) {
     val live = call.phase != CallPhase.Ended && call.phase != CallPhase.Incoming
-    if (localSmall) {
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp)) {
-            VideoView(
-                video.local, video.egl, mirror = video.frontCamera,
-                Modifier.size(width = 104.dp, height = 156.dp).clip(RoundedCornerShape(12.dp)),
-                overlay = true,
-            )
-            SmallAction(
-                Icons.Default.Cameraswitch, stringResource(R.string.call_switch_camera), onSwitchCamera,
-                Modifier.align(Alignment.BottomCenter).offset(y = 20.dp),
-            )
-        }
-    } else if (localFull) {
-        SmallAction(Icons.Default.Cameraswitch, stringResource(R.string.call_switch_camera), onSwitchCamera, Modifier.align(Alignment.TopEnd))
-    }
     // The header gets what the buttons leave and scrolls on a short screen, so it never ends up under them.
     Column(Modifier.fillMaxSize()) {
         // On video the header moves to the side, out of the way of the picture and of our own camera.
@@ -281,6 +266,22 @@ private fun BoxScope.CallContent(
                 }
             }
         }
+    }
+    // Drawn last: the header scrolls, and what scrolls takes the touches of anything underneath it.
+    if (localSmall) {
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp)) {
+            VideoView(
+                video.local, video.egl, mirror = video.frontCamera,
+                Modifier.size(width = 104.dp, height = 156.dp).clip(RoundedCornerShape(12.dp)),
+                overlay = true,
+            )
+            SmallAction(
+                Icons.Default.Cameraswitch, stringResource(R.string.call_switch_camera), onSwitchCamera,
+                Modifier.align(Alignment.BottomCenter).offset(y = 20.dp),
+            )
+        }
+    } else if (localFull) {
+        SmallAction(Icons.Default.Cameraswitch, stringResource(R.string.call_switch_camera), onSwitchCamera, Modifier.align(Alignment.TopEnd))
     }
 }
 
