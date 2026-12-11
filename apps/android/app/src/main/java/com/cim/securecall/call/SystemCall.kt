@@ -45,6 +45,8 @@ class SystemCall(context: Context, private val scope: CoroutineScope, private va
     private var job: Job? = null
     // Requests made before the system finished adding the call wait here, in order.
     private var actions: Channel<suspend CallControlScope.() -> Unit>? = null
+    // The system's handle on the call, once it has added it.
+    private var control: CallControlScope? = null
 
     /** Registers a new call with the system. Returns at once; [listener] hears from the system. */
     @SuppressLint("MissingPermission")
@@ -70,6 +72,7 @@ class SystemCall(context: Context, private val scope: CoroutineScope, private va
                     onSetInactive = { onMain { listener.onHold(true) } },
                 ) {
                     added = true
+                    if (actions === queue) control = this
                     audio.followSystem(this)
                     launch { for (action in queue) runCatching { action() }.onFailure { Log.w(TAG, "call action", it) } }
                 }
@@ -78,7 +81,10 @@ class SystemCall(context: Context, private val scope: CoroutineScope, private va
                 Log.w(TAG, "addCall failed", e)
                 if (!added && actions === queue) listener.onUnavailable()
             } finally {
-                if (actions === queue) actions = null
+                if (actions === queue) {
+                    actions = null
+                    control = null
+                }
                 audio.stopFollowingSystem()
             }
         }
@@ -104,9 +110,21 @@ class SystemCall(context: Context, private val scope: CoroutineScope, private va
     fun end(cause: Int) {
         val queue = actions ?: return
         val current = job
-        send { disconnect(DisconnectCause(cause)) }
+        // The system only takes these four; anything else it refuses, and the call would stay in the system
+        // (the phone, the car and the headset would go on showing it).
+        val accepted = setOf(DisconnectCause.LOCAL, DisconnectCause.REMOTE, DisconnectCause.MISSED, DisconnectCause.REJECTED)
+        val reason = DisconnectCause(if (cause in accepted) cause else DisconnectCause.REMOTE)
+        val call = control
+        if (call != null) {
+            // Straight to the system, not behind the queue: a request still waiting for its answer
+            // (setActive, a route change) must not hold the disconnect back.
+            call.launch { runCatching { call.disconnect(reason) }.onFailure { Log.w(TAG, "disconnect", it) } }
+        } else {
+            send { disconnect(reason) }  // not added yet: first thing once it is
+        }
         queue.close()
         actions = null
+        control = null
         // Never leave a call behind in the system if it does not confirm the disconnect.
         scope.launch {
             if (withTimeoutOrNull(6_000) { current?.join() } == null) current?.cancel()
